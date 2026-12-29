@@ -54,4 +54,4 @@ def generate_sc_cells(
                     p + ix * lattice_normal_x + iy * lattice_normal_y + iz * lattice_normal_z
                 )
 
-    return np.concat(atom_positions)
+    return np.array(atom_positions)
