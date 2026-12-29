@@ -1,6 +1,6 @@
 import numpy as np
 
-from simclf.typing import Point3DArray
+from simclf.typing import Point3D, Point3DArray
 
 
 def generate_close_packed_plane(
