@@ -1,15 +1,22 @@
+import json
+from pathlib import Path
+import time
+
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import logging
 
 from simclf.algorithm.gradient import calculate_gradient, index_tensor_excluding
 from simclf.generators.uniform_points_3d import generate_uniform_points_3d
 from simclf.physics.atom import calculate_equilibrium_spacing
 from simclf.physics.energy import calculate_potential_energy_of_basic_system
-from simclf.reader import Reader
 from simclf.typing import Point3DArray
-from simclf.writer import Writer
 
 
 class SimulationAdaptiveGradientDescent():
+    VERSION = "1.1"
+
     def __init__(
         self,
         attractive_factor: float,
@@ -30,22 +37,57 @@ class SimulationAdaptiveGradientDescent():
             repulsive_power=self.repulsive_power,
         )
 
-    def save_state(self, writer: Writer):
-        writer.write_object_to_json("state.json", {
+    def save_state(self, file_name: str | Path):
+        parameters = {
+            "version": SimulationAdaptiveGradientDescent.VERSION,
             "attractive_factor": self.attractive_factor,
             "repulsive_factor": self.repulsive_factor,
             "repulsive_power": self.repulsive_power,
-        }, overwrite=True)
-        writer.write_points_to_csv("state.atom_positions.csv", self.atom_positions, overwrite=True)
-        writer.write_points_to_csv("state.gradient.csv", self.gradient, overwrite=True)
+        }
+
+        state_schema = pa.schema([
+            ("x", pa.float64()),
+            ("y", pa.float64()),
+            ("z", pa.float64()),
+            ("gradient_x", pa.float64()),
+            ("gradient_y", pa.float64()),
+            ("gradient_z", pa.float64()),
+        ]).with_metadata({
+            b"parameters": json.dumps(parameters).encode(),
+        })
+
+        with pq.ParquetWriter(file_name, state_schema) as writer:
+            table = pa.table({
+                "x": self.atom_positions[:, 0],
+                "y": self.atom_positions[:, 1],
+                "z": self.atom_positions[:, 2],
+                "gradient_x": self.gradient[:, 0],
+                "gradient_y": self.gradient[:, 1],
+                "gradient_z": self.gradient[:, 2],
+            }, schema=state_schema)
+            writer.write_table(table)
 
     @staticmethod
-    def load_state(reader: Reader):
-        config = reader.read_object_from_json("state.json")
-        atom_positions = reader.read_points_from_csv("state.atom_positions.csv")
-        gradient = reader.read_points_from_csv("state.gradient.csv")
+    def load_state(file_name: str | Path):
+        table = pq.read_table(file_name)
+
+        metadata = table.schema.metadata
+        parameters = json.loads(metadata[b"parameters"])
+
+        atom_positions = np.column_stack([
+            table["x"].to_numpy(),
+            table["y"].to_numpy(),
+            table["z"].to_numpy(),
+        ])
+
+        gradient = np.column_stack([
+            table["gradient_x"].to_numpy(),
+            table["gradient_y"].to_numpy(),
+            table["gradient_z"].to_numpy(),
+        ])
+
         return {
-            **config,
+            **parameters,
             "atom_positions": atom_positions,
             "gradient": gradient,
         }
@@ -119,6 +161,62 @@ class SimulationAdaptiveGradientDescent():
         self.march(temp_gradient, step_size)
 
 
+def save_config(
+    file_name: str | Path,
+    equilibrium_spacing: float,
+    number_of_atoms: int,
+    number_of_steps: int,
+    simulation_dimension: float,
+    step_size: float,
+    simulation_dimension_scaler: float,
+):
+    parameters = {
+        "equilibrium_spacing": equilibrium_spacing,
+        "number_of_atoms": number_of_atoms,
+        "number_of_steps": number_of_steps,
+        "simulation_dimension": simulation_dimension,
+        "step_size": step_size,
+    }
+
+    config_schema = pa.schema([
+    ]).with_metadata({
+        b"parameters": json.dumps(parameters).encode(),
+    })
+
+    with pq.ParquetWriter(file_name, config_schema) as writer:
+        table = pa.table({
+        }, schema=config_schema)
+        writer.write_table(table)
+
+
+def save_step(
+    file_name: str | Path,
+    atom_positions: Point3DArray,
+    potential_energy_of_system: float,
+    **kwargs,
+):
+    parameters = {
+        **kwargs,
+        "potential_energy_of_system": potential_energy_of_system,
+    }
+
+    state_schema = pa.schema([
+        ("x", pa.float64()),
+        ("y", pa.float64()),
+        ("z", pa.float64()),
+    ]).with_metadata({
+        b"parameters": json.dumps(parameters).encode(),
+    })
+
+    with pq.ParquetWriter(file_name, state_schema) as writer:
+        table = pa.table({
+            "x": atom_positions[:, 0],
+            "y": atom_positions[:, 1],
+            "z": atom_positions[:, 2],
+        }, schema=state_schema)
+        writer.write_table(table)
+
+
 def setup_and_run_simulation(
     number_of_atoms: int = 20,
     number_of_steps: int = 100,
@@ -161,50 +259,77 @@ def setup_and_run_simulation(
         gradient=np.zeros_like(atom_positions)
     )
 
-    writer = Writer("adaptive_gradient_descent", "1.1")
+    simulation_stamp: str = time.strftime("%Y%m%d-%H%M%S")
+    out_dir: Path = (
+        Path("out") / Path(f"{simulation_stamp}_gradient_descent_{SimulationAdaptiveGradientDescent.VERSION}")
+    )
 
-    writer.info(f"output will be written to {writer.output_directory}")
+    if not out_dir.is_dir():
+        out_dir.mkdir(parents=True)
 
-    writer.write_object_to_json("config.json", {
-        "equilibrium_spacing": equilibrium_spacing,
-        "number_of_atoms": number_of_atoms,
-        "number_of_steps": number_of_steps,
-        "simulation_dimension": simulation_dimension,
-        "simulation_dimension_scaler": simulation_dimension_scaler,
-        "step_size": step_size,
-    })
+    logger = logging.getLogger("gradient_descent")
+    logger.setLevel(logging.DEBUG)
+    logger.propagate = True
+    file_handler = logging.FileHandler(out_dir / "output.log")
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    logger.addHandler(file_handler)
 
-    def save_step(step_number: int, extra: None | dict = None):
-        nonlocal simulation
-        nonlocal writer
-        writer.write_points_to_csv(f"step_{step_number:05d}.csv", simulation.atom_positions)
-        writer.write_object_to_json(f"step_{step_number:05d}.json", {
-            **(extra or {}),
-            "potential_energy_of_system": simulation.get_potential_energy_of_system(),
-        })
+    logger.info(f"output will be written to {out_dir}")
 
-    simulation.save_state(writer)
-    save_step(0)
+    save_config(
+        out_dir / "config.parquet",
+        equilibrium_spacing=equilibrium_spacing,
+        number_of_atoms=number_of_atoms,
+        number_of_steps=number_of_steps,
+        simulation_dimension=simulation_dimension,
+        step_size=step_size,
+        simulation_dimension_scaler=simulation_dimension_scaler,
+    )
+
+    simulation.save_state(out_dir / "state.parquet")
+
+    potential_energy_of_system_before = simulation.get_potential_energy_of_system()
+
+    save_step(
+        out_dir / f"step_{0:05d}.parquet",
+        atom_positions=simulation.atom_positions,
+        potential_energy_of_system=potential_energy_of_system_before
+    )
 
     for step_number in range(1, number_of_steps):
-        potential_energy_of_system_before = simulation.get_potential_energy_of_system()
-
-        writer.info(f"{step_number=}")
+        logger.info(f"{step_number=}")
         simulation.step(step_size / ((step_number // 10) + 1))
 
         potential_energy_of_system_after = simulation.get_potential_energy_of_system()
         change_in_potential_energy = potential_energy_of_system_after - potential_energy_of_system_before
+        potential_energy_of_system_before = potential_energy_of_system_after
 
-        simulation.save_state(writer)
-        save_step(step_number, {
-            "change_in_potential_energy": change_in_potential_energy,
-        })
+        simulation.save_state(out_dir / "state.parquet")
+        save_step(
+            out_dir / f"step_{step_number:05d}.parquet",
+            atom_positions=simulation.atom_positions,
+            potential_energy_of_system=potential_energy_of_system_before,
+            change_in_potential_energy=change_in_potential_energy,
+        )
 
-    writer.info(f"see output in {writer.output_directory}")
+    logger.info(f"see output in {out_dir}")
 
 
 if __name__ == "__main__":
     import argparse
+    import sys
+
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(logging.DEBUG)
+    stdout_handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    root.addHandler(stdout_handler)
 
     parser = argparse.ArgumentParser()
 

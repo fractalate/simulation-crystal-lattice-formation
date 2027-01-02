@@ -1,12 +1,13 @@
-import sys
 import argparse
+import sys
 
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 import numpy as np
+import pyarrow.parquet as pq
 
-from simclf.reader import read_points_from_csv
+from simclf.reader import read_points
 
 
 parser = argparse.ArgumentParser()
@@ -71,7 +72,7 @@ def calculate_segments_and_colors(atom_positions):
     return segments, colors
 
 
-atom_positions = read_points_from_csv(args.file_names[0])
+atom_positions = read_points(args.file_names[0])
 x = atom_positions[:, 0]
 y = atom_positions[:, 1]
 z = atom_positions[:, 2]
@@ -93,7 +94,7 @@ if animated:
         global colors
 
         index = frame + 1
-        atom_positions = read_points_from_csv(args.file_names[index])
+        atom_positions = read_points(args.file_names[index])
         x = atom_positions[:, 0]
         y = atom_positions[:, 1]
         z = atom_positions[:, 2]

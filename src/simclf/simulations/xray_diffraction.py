@@ -1,7 +1,8 @@
+from pathlib import Path
+
 import numpy as np
 from matplotlib import pyplot as plt
 
-from functools import lru_cache
 from simclf.typing import Point3D, Point3DArray, Scalers
 
 TWO_PI = np.pi * 2.0
@@ -61,12 +62,12 @@ class XRayDiffraction():
         return measure_multiple_atoms(wavelength, phase, diffraction_angle, self.atom_positions)
 
 
-from simclf.reader import Reader
-from simclf.generators.close_packed import generate_close_packed_plane_sequence
+from simclf.reader import read_points
+out_dir = Path("./out/20270102-115810_gradient_descent_1.2")
+atom_positions = read_points(out_dir / "step_00099.parquet")
 
-reader = Reader("./out/20260301-223321_adaptive_gradient_descent_1.0")
-atom_positions = reader.read_points_from_csv("step_00499.csv")
-#atom_positions = generate_close_packed_plane_sequence("ACAB", 10, 10, 3.006855086348474e-10)
+from simclf.generators.close_packed import generate_close_packed_plane_sequence
+atom_positions = generate_close_packed_plane_sequence("ACAB", 10, 10, 3.006855086348474e-10)
 
 with open("./deleteme.txt", "w") as fout:
     for x, y, z in atom_positions:

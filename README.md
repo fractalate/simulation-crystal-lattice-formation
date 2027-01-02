@@ -37,5 +37,5 @@ see output in out/20260220-212840_gradient_descent_1.0
 Then you can make an animation of the lattice formation
 
 ```bash
-python3 -m simclf.tools.plot_lattice --edge-method=experimental out/20260220-212840_gradient_descent_1.0/step_00*.csv
+python3 -m simclf.tools.plot_lattice --edge-method=experimental out/20260220-212840_gradient_descent_1.0/step_00*.parquet
 ```
