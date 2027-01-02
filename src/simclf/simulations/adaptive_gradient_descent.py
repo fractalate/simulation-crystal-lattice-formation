@@ -261,13 +261,13 @@ def setup_and_run_simulation(
 
     simulation_stamp: str = time.strftime("%Y%m%d-%H%M%S")
     out_dir: Path = (
-        Path("out") / Path(f"{simulation_stamp}_gradient_descent_{SimulationAdaptiveGradientDescent.VERSION}")
+        Path("out") / Path(f"{simulation_stamp}_adaptive_gradient_descent_{SimulationAdaptiveGradientDescent.VERSION}")
     )
 
     if not out_dir.is_dir():
         out_dir.mkdir(parents=True)
 
-    logger = logging.getLogger("gradient_descent")
+    logger = logging.getLogger("adaptive_gradient_descent")
     logger.setLevel(logging.DEBUG)
     logger.propagate = True
     file_handler = logging.FileHandler(out_dir / "output.log")
